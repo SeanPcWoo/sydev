@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, rmSync } from 'fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, rmSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 import { ProgressReporter } from './progress-reporter.js';
 import { REQUIRED_BASE_COMPONENTS } from './constants.js';
@@ -193,6 +193,7 @@ export class RlWrapper {
     }
 
     patchBaseMultiPlatformMk(config.basePath);
+    dos2unixBaseMktemp(config.basePath);
 
     try {
       applyArm64PageShiftToBase(config, { strict: true });
@@ -770,6 +771,34 @@ export function patchBaseMultiPlatformMk(basePath: string): boolean {
   }
 
   return anyChanged;
+}
+
+/**
+ * 递归对目录下所有文件执行 dos2unix（将 CRLF 转为 LF）。
+ */
+export function dos2unixRecursive(dirPath: string): void {
+  if (!existsSync(dirPath)) return;
+  for (const entry of readdirSync(dirPath)) {
+    const fullPath = join(dirPath, entry);
+    const st = statSync(fullPath);
+    if (st.isDirectory()) {
+      dos2unixRecursive(fullPath);
+    } else if (st.isFile()) {
+      const content = readFileSync(fullPath, 'utf-8');
+      if (content.includes('\r\n')) {
+        writeFileSync(fullPath, content.replace(/\r\n/g, '\n'), 'utf-8');
+      }
+    }
+  }
+}
+
+/**
+ * 对 base/libsylixos/SylixOS/mktemp 目录递归执行 dos2unix。
+ * rl-workspace 生成的 mktemp 模板文件可能含 CRLF 换行，会导致编译异常。
+ */
+export function dos2unixBaseMktemp(basePath: string): void {
+  const mktempDir = join(basePath, 'libsylixos', 'SylixOS', 'mktemp');
+  dos2unixRecursive(mktempDir);
 }
 
 function appendPlatformsLine(content: string, platformsLine: string): string {

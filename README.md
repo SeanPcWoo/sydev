@@ -99,11 +99,36 @@ sydev template import sydev-config.json
 sydev template apply sydev-config.json --cwd /path/to/new-ws --base-path /path/to/new-base -y
 ```
 
-## 0.4.12 更新
+## 更新日志
+
+### 0.4.15
+
+- workspace/template 创建 base 后自动对 `base/libsylixos/SylixOS/mktemp` 目录递归执行 dos2unix，修复 CRLF 换行导致编译异常
+- build base 时若触发 jobserver patch 也同步执行 dos2unix
+
+### 0.4.14
+
+- 修复 upload 命令循环中事件监听器泄漏（进度输出重复）
+- 修复设备端口为 0 时被错误当作未配置的 bug
+- 修复 FTP 连接在异常路径未正确释放的资源泄漏
+- BuildRunner/UploadRunner 不再修改调用方传入的工程数组
+- config-reader 区分”文件不存在”和”文件解析失败”
+- 提取 build/clean/rebuild 共享逻辑，减少代码重复
+- 补齐 core package 缺失的模块导出
+
+### 0.4.13
+
+- 恢复 `MULTI_PLATFORM_BUILD` / `PLATFORM_NAME` 同步逻辑
+- 新增 `patchBaseMultiPlatformMk()`：修补 base Makefile，确保 `-j` 并行度通过 jobserver 正确传递
+- `workspace init` 时自动执行 patch；`sydev build base -- -j<N>` 时自动检测并 patch
+- `lts_3.6.5_compiled` 版本跳过页大小、编译组件、是否编译三个交互问题
+- 修复 `baseComponents` 全选或全不选时错误触发 validate 提示
+
+### 0.4.12
 
 - `workspace init`、`sydev init --config`、`template apply` 都支持 ARM64 页大小配置与 Base 编译组件裁剪
 - ARM64 页大小会在 base 构造完成且 `libsylixos` 就绪后，再修改 `libsylixos/SylixOS/config/cpu/cpu_cfg_arm64.h`
-- Base 若选择编译，`rl-workspace` 阶段始终按“不编译”构造，待 base 准备完成后再进入 base 目录执行 `make all`
+- Base 若选择编译，`rl-workspace` 阶段始终按”不编译”构造，待 base 准备完成后再进入 base 目录执行 `make all`
 - Base 编译组件交互列表与非交互配置都支持部分编译；`libsylixos` 固定必选，`libcextern` 改为可选
 - `template` 创建时的平台列表已与 `workspace init` / `device add` 使用同一套完整平台常量
 
@@ -148,7 +173,6 @@ sydev build __demo
 - [Upload 使用指南](./docs/UPLOAD_GUIDE.md)
 - [快速参考卡片](./docs/QUICK_REFERENCE.md)
 - [Skill / IDE 集成指南](./docs/SKILL_INTEGRATION.md)
-- [仓库内置 SylixOS Skill](./skills/sylixos-dev/SKILL.md)
 
 ## 内置帮助
 

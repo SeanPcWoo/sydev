@@ -46,14 +46,16 @@ interface ReprojectConfig {
 }
 
 export class UploadRunner extends EventEmitter {
+  private projects: ScannedProject[];
   private basePath: string | undefined;
 
   constructor(
-    private projects: ScannedProject[],
+    projects: ScannedProject[],
     private workspaceRoot: string,
     private devices: Map<string, DeviceConfig>
   ) {
     super();
+    this.projects = [...projects];
     // 读取 base 路径
     try {
       const raw = readFileSync(join(workspaceRoot, '.realevo', 'config.json'), 'utf-8');
@@ -285,70 +287,79 @@ export class UploadRunner extends EventEmitter {
       const FTPClient = require('ftp');
       const client: any = new FTPClient();
 
-      return await new Promise((resolve) => {
-        const handleError = (err: Error) => {
-          client.destroy();
-          resolve({
-            name: project.name,
-            success: false,
-            durationMs: Date.now() - startTime,
-            message: `FTP 连接失败: ${err.message}`,
-            device: deviceName,
-          });
-        };
+      try {
+        return await new Promise<UploadProjectResult>((resolve) => {
+          let settled = false;
+          const settle = (result: UploadProjectResult) => {
+            if (settled) return;
+            settled = true;
+            try { client.destroy(); } catch { /* ignore */ }
+            resolve(result);
+          };
 
-        client.on('error', handleError);
-
-        client.connect({
-          host: device.ip,
-          port: device.ftp,
-          user: device.username,
-          password: device.password ?? '',
-        });
-
-        client.on('ready', async () => {
-          try {
-            let uploadedCount = 0;
-
-            // 逐个上传文件
-            for (const path of resolvedPaths) {
-              this.emit('progress', {
-                type: 'file-upload',
-                projectName: project.name,
-                file: path.localPath,
-                remotePath: path.remotePath,
-              });
-
-              // 确保远端目录存在
-              await this.ensureRemoteDir(client, path.remotePath);
-
-              // 上传文件
-              await this.putFile(client, path.localPath, path.remotePath);
-              uploadedCount++;
-            }
-
-            client.end();
-
-            resolve({
-              name: project.name,
-              success: true,
-              durationMs: Date.now() - startTime,
-              message: `上传完成 (${uploadedCount} 文件)`,
-              filesUploaded: uploadedCount,
-              device: deviceName,
-            });
-          } catch (err) {
-            client.destroy();
-            resolve({
+          client.on('error', (err: Error) => {
+            settle({
               name: project.name,
               success: false,
               durationMs: Date.now() - startTime,
-              message: `上传失败: ${err instanceof Error ? err.message : String(err)}`,
+              message: `FTP 连接失败: ${err.message}`,
               device: deviceName,
             });
-          }
+          });
+
+          client.connect({
+            host: device.ip,
+            port: device.ftp,
+            user: device.username,
+            password: device.password ?? '',
+          });
+
+          client.on('ready', async () => {
+            try {
+              let uploadedCount = 0;
+
+              for (const path of resolvedPaths) {
+                this.emit('progress', {
+                  type: 'file-upload',
+                  projectName: project.name,
+                  file: path.localPath,
+                  remotePath: path.remotePath,
+                });
+
+                await this.ensureRemoteDir(client, path.remotePath);
+                await this.putFile(client, path.localPath, path.remotePath);
+                uploadedCount++;
+              }
+
+              settle({
+                name: project.name,
+                success: true,
+                durationMs: Date.now() - startTime,
+                message: `上传完成 (${uploadedCount} 文件)`,
+                filesUploaded: uploadedCount,
+                device: deviceName,
+              });
+            } catch (err) {
+              settle({
+                name: project.name,
+                success: false,
+                durationMs: Date.now() - startTime,
+                message: `上传失败: ${err instanceof Error ? err.message : String(err)}`,
+                device: deviceName,
+              });
+            }
+          });
         });
-      });
+      } catch (err) {
+        try { client.destroy(); } catch { /* ignore */ }
+        return {
+          name: project.name,
+          success: false,
+          durationMs: Date.now() - startTime,
+          message: `错误: ${err instanceof Error ? err.message : String(err)}`,
+          device: deviceName,
+        };
+      }
     } catch (err) {
       return {
         name: project.name,

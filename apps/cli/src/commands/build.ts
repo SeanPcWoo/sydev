@@ -2,30 +2,14 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import { BuildRunner } from '@sydev/core/build-runner.js';
 import { WorkspaceScanner } from '@sydev/core/workspace-scanner.js';
-import type { BuildProgressEvent, BuildProjectResult } from '@sydev/core/build-runner.js';
-
-function parseExtraArgs(): string[] {
-  const dashDashIdx = process.argv.indexOf('--');
-  if (dashDashIdx === -1) return [];
-  return process.argv.slice(dashDashIdx + 1);
-}
-
-function formatDuration(ms: number): string {
-  return `${(ms / 1000).toFixed(1)}s`;
-}
-
-function printErrorSummary(result: BuildProjectResult): void {
-  const lines = result.errorLines ?? [];
-  console.error(chalk.red('\u2717 \u7f16\u8bd1\u5931\u8d25') + chalk.dim(` (${lines.length} \u4e2a\u9519\u8bef)`));
-  for (const line of lines) {
-    console.error(chalk.red('  > ' + line));
-  }
-}
+import type { BuildProgressEvent } from '@sydev/core/build-runner.js';
+import { parseExtraArgs, formatDuration, printErrorSummary } from '../helpers/build-helpers.js';
 
 export const buildCommand = new Command('build')
   .description('\u7f16\u8bd1 SylixOS \u5de5\u7a0b')
   .argument('[project]', '\u5de5\u7a0b\u540d\uff08\u7cbe\u786e\u5339\u914d\u76ee\u5f55\u540d\uff09')
   .option('--quiet', '\u9759\u9ed8\u6a21\u5f0f\uff08\u4e0d\u5b9e\u65f6\u900f\u4f20\u6784\u5efa\u8f93\u51fa\uff09')
+  .option('--board <boards>', 'BSP \u5de5\u7a0b\u6307\u5b9a\u677f\u5361\uff08\u9017\u53f7\u5206\u9694\uff0c\u5982 lubancat,adp\uff09')
   .allowUnknownOption()
   .addHelpText('after', `
 \u793a\u4f8b:
@@ -34,10 +18,12 @@ export const buildCommand = new Command('build')
   $ sydev build base             # \u5728 base \u76ee\u5f55\u6267\u884c make all
   $ sydev build init             # \u751f\u6210/\u66f4\u65b0 .sydev/Makefile
   $ sydev build init --default   # \u4ece\u5934\u91cd\u65b0\u751f\u6210 Makefile
+  $ sydev build bsprk3568                # BSP \u5de5\u7a0b\uff0c\u4ea4\u4e92\u5f0f\u9009\u62e9\u677f\u5361
+  $ sydev build bsprk3568 --board lubancat,adp  # \u6307\u5b9a\u677f\u5361\u7f16\u8bd1
   $ sydev build libcpu -- --parallel=4   # \u900f\u4f20 rl-build build \u53c2\u6570
   $ sydev build base -- -j4      # \u900f\u4f20 make \u53c2\u6570\u7ed9 base
 `)
-  .action(async (projectArg: string | undefined, opts: { quiet?: boolean }) => {
+  .action(async (projectArg: string | undefined, opts: { quiet?: boolean; board?: string }) => {
     const extraArgs = parseExtraArgs();
     const scanner = new WorkspaceScanner(process.cwd());
     const projects = scanner.scan();
@@ -64,6 +50,12 @@ export const buildCommand = new Command('build')
       }
 
       const target = found ?? { name: projectArg, path: process.cwd() };
+
+      // BSP 工程板卡选择
+      if (found && runner.isBspProject(found)) {
+        await handleBspBoardSelection(runner, found, opts.board);
+      }
+
       const label = isTemplate ? '\u6a21\u677f' : '\u7f16\u8bd1';
       const result = await runner.buildOne(target, { quiet: opts.quiet, extraArgs });
       if (result.success) {
@@ -121,6 +113,10 @@ export const buildCommand = new Command('build')
           failedCount++;
         }
       } else {
+        // BSP 工程板卡选择
+        if (runner.isBspProject(item)) {
+          await handleBspBoardSelection(runner, item, opts.board);
+        }
         console.log(chalk.cyan(`\u7f16\u8bd1 ${item.name}...`));
         const result = await runner.buildOne(item, { extraArgs });
         if (result.success) {
@@ -133,6 +129,54 @@ export const buildCommand = new Command('build')
     }
     process.exit(failedCount);
   });
+
+/** BSP 工程板卡选择：交互式或通过 --board 参数 */
+async function handleBspBoardSelection(
+  runner: BuildRunner,
+  project: { name: string; path: string },
+  boardArg?: string
+): Promise<void> {
+  const boards = runner.parseBoardList(project);
+  if (boards.length === 0) return;
+
+  let selectedBoards: string[];
+
+  if (boardArg) {
+    // 非交互式：--board lubancat,adp
+    const requested = boardArg.split(',').map((b) => b.trim()).filter(Boolean);
+    const allNames = boards.map((b) => b.name);
+    const unknown = requested.filter((b) => !allNames.includes(b));
+    if (unknown.length > 0) {
+      console.error(chalk.red(`未知的板卡: ${unknown.join(', ')}`));
+      console.error(chalk.dim(`可用板卡: ${allNames.join(', ')}`));
+      process.exit(1);
+    }
+    selectedBoards = requested;
+  } else {
+    // 交互式选择
+    const { default: inquirer } = await import('../utils/inquirer.js');
+    const { selected } = await inquirer.prompt([{
+      type: 'checkbox',
+      name: 'selected',
+      message: `${project.name} - 选择要编译的板卡：`,
+      choices: boards.map((b) => ({
+        name: b.name,
+        value: b.name,
+        checked: b.enabled,
+      })),
+      validate: (answer: readonly unknown[]) => answer.length > 0 ? true : '请至少选择一个板卡',
+    }]);
+
+    if (!selected || selected.length === 0) {
+      console.log(chalk.dim('未选择板卡，退出。'));
+      process.exit(0);
+    }
+    selectedBoards = selected;
+  }
+
+  runner.updateBoardList(project, selectedBoards);
+  console.log(chalk.dim(`板卡配置: ${selectedBoards.join(', ')}`));
+}
 
 // build init \u5b50\u547d\u4ee4
 buildCommand

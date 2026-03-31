@@ -28,11 +28,11 @@ export function loadDevices(workspaceRoot: string): DeviceConfig[] {
             name: device.name,
             ip: device.ip,
             platform: platforms,
-            ssh: device.ssh ? parseInt(String(device.ssh), 10) : 22,
-            telnet: device.telnet ? parseInt(String(device.telnet), 10) : 23,
-            ftp: device.ftp ? parseInt(String(device.ftp), 10) : 21,
-            gdb: device.gdb ? parseInt(String(device.gdb), 10) : 1234,
-            username: device.username || device.user || 'root',
+            ssh: device.ssh != null ? parseInt(String(device.ssh), 10) : 22,
+            telnet: device.telnet != null ? parseInt(String(device.telnet), 10) : 23,
+            ftp: device.ftp != null ? parseInt(String(device.ftp), 10) : 21,
+            gdb: device.gdb != null ? parseInt(String(device.gdb), 10) : 1234,
+            username: device.username ?? device.user ?? 'root',
             password: device.password,
           };
 

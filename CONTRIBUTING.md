@@ -16,9 +16,28 @@ pnpm dev:cli -- --help
 ```bash
 pnpm build
 pnpm build:pkg
+pnpm publish:pkg:dry-run
 pnpm test
 pnpm type-check
 pnpm --filter @sydev/cli exec tsx src/index.ts --help
+```
+
+## 发布流程
+
+`npm` 上线时必须发布 `dist-pkg/` 里的编译产物，不能直接在仓库根目录执行 `npm publish`。根目录 package 已标记为 `private`，用于阻止误发源码包。
+
+推荐命令：
+
+```bash
+pnpm publish:pkg:dry-run
+pnpm publish:pkg
+```
+
+如果要手动执行，等价命令是：
+
+```bash
+pnpm build:pkg
+npm publish ./dist-pkg --access public
 ```
 
 ## 代码位置

@@ -1,6 +1,6 @@
 {
   "name": "@sydev/core",
-  "version": "0.4.12",
+  "version": "0.4.15",
   "description": "SyDev 核心业务逻辑",
   "type": "module",
   "main": "./src/index.ts",
@@ -20,7 +20,11 @@
     "./schemas/index.js": "./src/schemas/index.ts",
     "./schemas/workspace-schema.js": "./src/schemas/workspace-schema.ts",
     "./schemas/project-schema.js": "./src/schemas/project-schema.ts",
-    "./schemas/device-schema.js": "./src/schemas/device-schema.ts"
+    "./schemas/device-schema.js": "./src/schemas/device-schema.ts",
+    "./schemas/template-schema.js": "./src/schemas/template-schema.ts",
+    "./schemas/full-config-schema.js": "./src/schemas/full-config-schema.ts",
+    "./types.js": "./src/types.ts",
+    "./batch-executor.js": "./src/batch-executor.ts"
   },
   "scripts": {
     "test": "vitest",

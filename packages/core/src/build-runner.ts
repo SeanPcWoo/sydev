@@ -3,7 +3,7 @@ import { spawn } from 'child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
 import type { ScannedProject } from './workspace-scanner.js';
-import { patchBaseMultiPlatformMk } from './rl-wrapper.js';
+import { patchBaseMultiPlatformMk, dos2unixBaseMktemp } from './rl-wrapper.js';
 
 export interface BuildOptions {
   extraArgs?: string[];  // -- 之后透传给 rl-build / Makefile 模板的自定义参数
@@ -191,11 +191,13 @@ export function extractBuildErrorLines(output: string, makefilePath: string): st
 }
 
 export class BuildRunner extends EventEmitter {
+  private projects: ScannedProject[];
   private basePath: string | undefined;
   private makefilePath: string;
 
-  constructor(private projects: ScannedProject[], private workspaceRoot: string) {
+  constructor(projects: ScannedProject[], private workspaceRoot: string) {
     super();
+    this.projects = [...projects];
     this.makefilePath = join(workspaceRoot, '.sydev', 'Makefile');
     // Read basePath from .realevo/config.json
     try {
@@ -557,6 +559,7 @@ export class BuildRunner extends EventEmitter {
     if (this.isBaseProject(project) && this.basePath &&
         options?.extraArgs?.some(arg => /^-j\d*$/.test(arg))) {
       patchBaseMultiPlatformMk(this.basePath);
+      dos2unixBaseMktemp(this.basePath);
     }
   }
 
@@ -708,6 +711,64 @@ export class BuildRunner extends EventEmitter {
         reject(err);
       });
     });
+  }
+
+  /** 判断是否为 BSP 工程（名称以 bsp 开头） */
+  isBspProject(project: ScannedProject): boolean {
+    return project.name.toLowerCase().startsWith('bsp');
+  }
+
+  /**
+   * 解析 BSP 工程 Makefile 中的 BOARD_LIST 条目
+   * 返回 { name, enabled }[] — enabled=false 表示该行被注释掉了
+   * 注意：使用 Buffer 按行处理，仅解析 ASCII 部分，不依赖文件编码
+   */
+  parseBoardList(project: ScannedProject): { name: string; enabled: boolean }[] {
+    const makefilePath = join(project.path, 'Makefile');
+    if (!existsSync(makefilePath)) return [];
+
+    const buf = readFileSync(makefilePath);
+    const boards: { name: string; enabled: boolean }[] = [];
+
+    // BOARD_LIST 行只含 ASCII，用 latin1 解码不会破坏任何字节
+    for (const line of buf.toString('latin1').split('\n')) {
+      const m = line.match(/^(\s*#\s*)?(BOARD_LIST\s*\+=\s*)(\S+)\s*$/);
+      if (m) {
+        boards.push({ name: m[3], enabled: !m[1] });
+      }
+    }
+
+    return boards;
+  }
+
+  /**
+   * 更新 BSP 工程 Makefile 中的 BOARD_LIST：
+   * 选中的板卡取消注释，未选中的加上注释
+   * 使用 Buffer + latin1 逐行处理，保留原始文件编码（GBK/UTF-8 均可）
+   */
+  updateBoardList(project: ScannedProject, selectedBoards: string[]): void {
+    const makefilePath = join(project.path, 'Makefile');
+    if (!existsSync(makefilePath)) return;
+
+    const buf = readFileSync(makefilePath);
+    const content = buf.toString('latin1');
+    const selected = new Set(selectedBoards);
+
+    const updated = content.split('\n').map((line) => {
+      const m = line.match(/^(\s*#\s*)?(BOARD_LIST\s*\+=\s*)(\S+)(\s*)$/);
+      if (!m) return line;
+
+      const boardName = m[3];
+      if (selected.has(boardName)) {
+        return `${m[2]}${boardName}${m[4]}`;
+      } else {
+        return m[1] ? line : `#${m[2]}${boardName}${m[4]}`;
+      }
+    }).join('\n');
+
+    if (updated !== content) {
+      writeFileSync(makefilePath, Buffer.from(updated, 'latin1'));
+    }
   }
 
   /** clean 单个工程 */

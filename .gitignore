@@ -11,3 +11,4 @@ coverage/
 templates/
 .planning/
 .claude/
+.skill-staging/

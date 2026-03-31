@@ -1,6 +1,7 @@
 {
     "name": "@haawpc/sydev",
-    "version": "0.4.13",
+    "version": "0.4.15",
+    "private": true,
     "type": "module",
     "bin": {
         "sydev": "./bin/sydev.js"
@@ -13,6 +14,9 @@
         "dev:cli": "pnpm --filter @sydev/cli dev",
         "build": "pnpm -r build",
         "build:pkg": "tsup && node scripts/prepare-pkg.js",
+        "prepublishOnly": "node -e 'console.error(\"Publish dist-pkg instead: use pnpm publish:pkg or npm publish ./dist-pkg --access public.\"); process.exit(1)'",
+        "publish:pkg": "pnpm build:pkg && npm publish ./dist-pkg --access public",
+        "publish:pkg:dry-run": "pnpm build:pkg && npm publish --dry-run ./dist-pkg",
         "test": "vitest",
         "test:ui": "vitest --ui",
         "type-check": "tsc --noEmit"

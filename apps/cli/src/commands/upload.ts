@@ -125,14 +125,14 @@ export const uploadCommand = new Command('upload')
         const runner = new UploadRunner(projects, process.cwd(), devices);
         let failedCount = 0;
 
+        runner.on('progress', (event: UploadProgressEvent) => {
+          if (event.type === 'file-upload' && !opts.quiet) {
+            console.log(chalk.dim(`  上传: ${event.file} → ${event.remotePath}`));
+          }
+        });
+
         for (const project of selectedProjects) {
           console.log(chalk.cyan(`上传 ${project.name}...`));
-          runner.on('progress', (event: UploadProgressEvent) => {
-            if (event.type === 'file-upload' && !opts.quiet) {
-              console.log(chalk.dim(`  上传: ${event.file} → ${event.remotePath}`));
-            }
-          });
-
           const result = await runner.uploadOne(project, { device: opts.device, quiet: opts.quiet });
           if (result.success) {
             console.log(chalk.green('✓ 上传成功') + chalk.dim(` (${formatDuration(result.durationMs)})`));
@@ -225,14 +225,14 @@ export const uploadCommand = new Command('upload')
     const runner = new UploadRunner(projects, process.cwd(), devices);
     let failedCount = 0;
 
+    runner.on('progress', (event: UploadProgressEvent) => {
+      if (event.type === 'file-upload' && !opts.quiet) {
+        console.log(chalk.dim(`  上传: ${event.file} → ${event.remotePath}`));
+      }
+    });
+
     for (const project of selectedProjects) {
       console.log(chalk.cyan(`上传 ${project.name}...`));
-      runner.on('progress', (event: UploadProgressEvent) => {
-        if (event.type === 'file-upload' && !opts.quiet) {
-          console.log(chalk.dim(`  上传: ${event.file} → ${event.remotePath}`));
-        }
-      });
-
       const result = await runner.uploadOne(project, { device: selectedDevice, quiet: opts.quiet });
       if (result.success) {
         console.log(chalk.green('✓ 上传成功') + chalk.dim(` (${formatDuration(result.durationMs)})`));

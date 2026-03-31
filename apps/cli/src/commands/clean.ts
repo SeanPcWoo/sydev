@@ -2,17 +2,8 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import { BuildRunner } from '@sydev/core/build-runner.js';
 import { WorkspaceScanner } from '@sydev/core/workspace-scanner.js';
-import type { BuildProgressEvent, BuildProjectResult } from '@sydev/core/build-runner.js';
-
-function parseExtraArgs(): string[] {
-  const dashDashIdx = process.argv.indexOf('--');
-  if (dashDashIdx === -1) return [];
-  return process.argv.slice(dashDashIdx + 1);
-}
-
-function formatDuration(ms: number): string {
-  return `${(ms / 1000).toFixed(1)}s`;
-}
+import type { BuildProgressEvent } from '@sydev/core/build-runner.js';
+import { parseExtraArgs, formatDuration, selectProjects } from '../helpers/build-helpers.js';
 
 export const cleanCommand = new Command('clean')
   .description('清理 SylixOS 工程')
@@ -63,19 +54,7 @@ export const cleanCommand = new Command('clean')
     }
 
     runner.ensureMakefile();
-    const { default: inquirer } = await import('../utils/inquirer.js');
-    const { selected } = await inquirer.prompt([{
-      type: 'checkbox',
-      name: 'selected',
-      message: '选择要清理的工程：',
-      choices: availableProjects.map((p) => ({ name: p.name, value: p })),
-      validate: (answer: readonly unknown[]) => answer.length > 0 ? true : '请至少选择一个',
-    }]);
-
-    if (!selected || selected.length === 0) {
-      console.log(chalk.dim('未选择，退出。'));
-      process.exit(0);
-    }
+    const selected = await selectProjects(availableProjects, '清理');
 
     let failedCount = 0;
     runner.on('progress', (event: BuildProgressEvent) => {
