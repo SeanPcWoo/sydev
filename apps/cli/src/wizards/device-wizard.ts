@@ -37,19 +37,19 @@ export async function runDeviceInit(
     process.exit(1);
   }
 
-  // 显示配置摘要
-  console.log(chalk.bold('\n📋 配置摘要:'));
-  console.log(chalk.dim(`  Workspace 路径: ${workspacePath}`));
-  console.log(chalk.dim(`  设备名称: ${config.name}`));
-  console.log(chalk.dim(`  IP 地址: ${config.ip}`));
-  console.log(chalk.dim(`  平台: ${config.platform.join(':')}`));
-  console.log(chalk.dim(`  SSH 端口: ${config.ssh}`));
-  console.log(chalk.dim(`  Telnet 端口: ${config.telnet}`));
-  console.log(chalk.dim(`  FTP 端口: ${config.ftp}`));
-  console.log(chalk.dim(`  GDB 端口: ${config.gdb}`));
-  console.log(chalk.dim(`  用户名: ${config.username}`));
-
   if (!skipConfirm) {
+    // 显示配置摘要
+    console.log(chalk.bold('\n📋 配置摘要:'));
+    console.log(chalk.dim(`  Workspace 路径: ${workspacePath}`));
+    console.log(chalk.dim(`  设备名称: ${config.name}`));
+    console.log(chalk.dim(`  IP 地址: ${config.ip}`));
+    console.log(chalk.dim(`  平台: ${config.platform.join(':')}`));
+    console.log(chalk.dim(`  SSH 端口: ${config.ssh}`));
+    console.log(chalk.dim(`  Telnet 端口: ${config.telnet}`));
+    console.log(chalk.dim(`  FTP 端口: ${config.ftp}`));
+    console.log(chalk.dim(`  GDB 端口: ${config.gdb}`));
+    console.log(chalk.dim(`  用户名: ${config.username}`));
+
     const { confirm } = await inquirer.prompt([
       {
         type: 'confirm',
@@ -63,9 +63,9 @@ export async function runDeviceInit(
       console.log(chalk.yellow('\n已取消'));
       return;
     }
-  }
 
-  console.log(chalk.cyan('\n开始添加设备...\n'));
+    console.log(chalk.cyan('\n开始添加设备...\n'));
+  }
 
   const progressReporter = createCliProgressReporter();
   const rlWrapper = new RlWrapper(progressReporter);

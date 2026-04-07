@@ -81,23 +81,22 @@ export async function runWorkspaceInit(
     process.exit(1);
   }
 
-  // 显示配置摘要
-  console.log(chalk.bold('\n📋 配置摘要:'));
-  console.log(chalk.dim(`  工作路径: ${config.cwd}`));
-  console.log(chalk.dim(`  Base 路径: ${config.basePath}`));
-  console.log(chalk.dim(`  平台: ${config.platform.join(':')}`));
-  console.log(chalk.dim(`  版本: ${config.version}`));
-  console.log(chalk.dim(`  操作系统: ${config.os}`));
-  console.log(chalk.dim(`  调试级别: ${config.debugLevel}`));
-  if (hasArm64Platform(config.platform)) {
-    console.log(chalk.dim(`  ARM64 页大小: ${formatArm64PageShift(config.arm64PageShift ?? 12)}`));
-  }
-  console.log(chalk.dim(`  Base 编译组件: ${formatBaseComponents(config.baseComponents)}`));
-  console.log(chalk.dim(`  创建 Base: ${config.createbase ? '是' : '否'}`));
-  console.log(chalk.dim(`  编译 Base: ${config.build ? '是' : '否'}`));
-
-  // 需要确认时
   if (!options?.skipConfirm) {
+    // 显示配置摘要
+    console.log(chalk.bold('\n📋 配置摘要:'));
+    console.log(chalk.dim(`  工作路径: ${config.cwd}`));
+    console.log(chalk.dim(`  Base 路径: ${config.basePath}`));
+    console.log(chalk.dim(`  平台: ${config.platform.join(':')}`));
+    console.log(chalk.dim(`  版本: ${config.version}`));
+    console.log(chalk.dim(`  操作系统: ${config.os}`));
+    console.log(chalk.dim(`  调试级别: ${config.debugLevel}`));
+    if (hasArm64Platform(config.platform)) {
+      console.log(chalk.dim(`  ARM64 页大小: ${formatArm64PageShift(config.arm64PageShift ?? 12)}`));
+    }
+    console.log(chalk.dim(`  Base 编译组件: ${formatBaseComponents(config.baseComponents)}`));
+    console.log(chalk.dim(`  创建 Base: ${config.createbase ? '是' : '否'}`));
+    console.log(chalk.dim(`  编译 Base: ${config.build ? '是' : '否'}`));
+
     const { confirm } = await inquirer.prompt([
       {
         type: 'confirm',
@@ -111,9 +110,9 @@ export async function runWorkspaceInit(
       console.log(chalk.yellow('\n已取消'));
       return;
     }
-  }
 
-  console.log(chalk.cyan('\n开始初始化...\n'));
+    console.log(chalk.cyan('\n开始初始化...\n'));
+  }
 
   const progressReporter = createCliProgressReporter();
   const rlWrapper = new RlWrapper(progressReporter);

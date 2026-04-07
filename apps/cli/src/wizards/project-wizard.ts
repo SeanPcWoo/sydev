@@ -46,23 +46,23 @@ export async function runProjectInit(
     process.exit(1);
   }
 
-  // 显示配置摘要
-  console.log(chalk.bold('\n📋 配置摘要:'));
-  console.log(chalk.dim(`  Workspace 路径: ${workspacePath}`));
-  console.log(chalk.dim(`  项目名称: ${config.name}`));
-  if (options.mode === 'import') {
-    console.log(chalk.dim(`  模式: 导入已有 Git 工程`));
-    console.log(chalk.dim(`  Git 仓库: ${config.source}`));
-    console.log(chalk.dim(`  Git 分支: ${config.branch}`));
-  } else {
-    console.log(chalk.dim(`  模式: 新建工程`));
-    console.log(chalk.dim(`  项目模板: ${config.template}`));
-    console.log(chalk.dim(`  构建类型: ${config.type}`));
-    console.log(chalk.dim(`  调试级别: ${config.debugLevel}`));
-  }
-  console.log(chalk.dim(`  构建工具: ${config.makeTool}`));
-
   if (!skipConfirm) {
+    // 显示配置摘要
+    console.log(chalk.bold('\n📋 配置摘要:'));
+    console.log(chalk.dim(`  Workspace 路径: ${workspacePath}`));
+    console.log(chalk.dim(`  项目名称: ${config.name}`));
+    if (options.mode === 'import') {
+      console.log(chalk.dim(`  模式: 导入已有 Git 工程`));
+      console.log(chalk.dim(`  Git 仓库: ${config.source}`));
+      console.log(chalk.dim(`  Git 分支: ${config.branch}`));
+    } else {
+      console.log(chalk.dim(`  模式: 新建工程`));
+      console.log(chalk.dim(`  项目模板: ${config.template}`));
+      console.log(chalk.dim(`  构建类型: ${config.type}`));
+      console.log(chalk.dim(`  调试级别: ${config.debugLevel}`));
+    }
+    console.log(chalk.dim(`  构建工具: ${config.makeTool}`));
+
     const { confirm } = await inquirer.prompt([
       {
         type: 'confirm',
@@ -76,9 +76,9 @@ export async function runProjectInit(
       console.log(chalk.yellow('\n已取消'));
       return;
     }
-  }
 
-  console.log(chalk.cyan('\n开始创建项目...\n'));
+    console.log(chalk.cyan('\n开始创建项目...\n'));
+  }
 
   const progressReporter = createCliProgressReporter();
   const rlWrapper = new RlWrapper(progressReporter);

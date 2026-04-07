@@ -31,11 +31,10 @@ projectCommand
 
     if (parser.hasEnoughOptions(options)) {
       try {
-        console.log(chalk.cyan('🚀 项目创建 (非交互模式)\n'));
         const { config } = parser.parse(options);
 
         const { runProjectInit } = await import('../wizards/project-wizard.js');
-        await runProjectInit(config);
+        await runProjectInit(config, undefined, true);
       } catch (err: any) {
         console.error(chalk.red(`\n✗ 错误: ${err.message}`));
         process.exit(1);

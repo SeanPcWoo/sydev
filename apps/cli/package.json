@@ -1,6 +1,6 @@
 {
   "name": "@sydev/cli",
-  "version": "0.4.15",
+  "version": "0.4.16",
   "description": "SylixOS 开发环境命令行工具",
   "type": "module",
   "bin": {

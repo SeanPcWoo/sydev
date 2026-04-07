@@ -30,11 +30,10 @@ deviceCommand
 
     if (parser.hasEnoughOptions(options)) {
       try {
-        console.log(chalk.cyan('🚀 设备添加 (非交互模式)\n'));
         const { config } = parser.parse(options);
 
         const { runDeviceInit } = await import('../wizards/device-wizard.js');
-        await runDeviceInit(config);
+        await runDeviceInit(config, undefined, true);
       } catch (err: any) {
         console.error(chalk.red(`\n✗ 错误: ${err.message}`));
         process.exit(1);

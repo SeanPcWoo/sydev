@@ -101,6 +101,11 @@ sydev template apply sydev-config.json --cwd /path/to/new-ws --base-path /path/t
 
 ## 更新日志
 
+### 0.4.16
+
+- `workspace init`、`project create`、`device add` 在非交互模式下不再重复打印配置摘要，也不再触发确认流程
+- 非交互模式只保留实际执行输出，便于脚本调用和 CI 日志阅读
+
 ### 0.4.15
 
 - workspace/template 创建 base 后自动对 `base/libsylixos/SylixOS/mktemp` 目录递归执行 dos2unix，修复 CRLF 换行导致编译异常

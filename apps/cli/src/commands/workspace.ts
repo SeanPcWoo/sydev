@@ -38,8 +38,6 @@ workspaceCommand
     // 判断是否有足够的参数进入非交互模式
     if (parser.hasEnoughOptions(options)) {
       try {
-        // 非交互模式
-        console.log(chalk.cyan('🚀 Workspace 初始化 (非交互模式)\n'));
         const { config } = parser.parse(options);
 
         // 转换为初始化格式并执行
@@ -64,7 +62,7 @@ workspaceCommand
           }),
         };
 
-        await runWorkspaceInit(initConfig);
+        await runWorkspaceInit(initConfig, { skipConfirm: true });
       } catch (err: any) {
         console.error(chalk.red(`\n✗ 错误: ${err.message}`));
         process.exit(1);
