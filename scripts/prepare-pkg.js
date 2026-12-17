@@ -19,7 +19,7 @@ const publishPkg = {
   version: rootPkg.version,
   description: rootPkg.description,
   type: 'module',
-  bin: { sydev: './index.js' },
+  bin: { sydev: 'index.js' }, // npm 11 会把 './index.js' 判为无效并移除 bin
   engines: rootPkg.engines,
   files: ['index.js'],
   dependencies: deps,
