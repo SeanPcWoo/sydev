@@ -50,11 +50,13 @@ describe('BuildRunner', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('SYDEV_RL_FLAVOR', 'legacy');
     workspaceRoot = mkdtempSync(join(tmpdir(), 'sydev-build-runner-'));
     mkdirSync(join(workspaceRoot, 'demo'), { recursive: true });
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
@@ -107,9 +109,9 @@ describe('BuildRunner', () => {
     runner.ensureMakefile();
 
     const makefile = readFileSync(join(workspaceRoot, '.sydev', 'Makefile'), 'utf-8');
-    expect(makefile).toContain('bear --append -- $(MAKE) -C $(WORKSPACE_base) $(BASE_BUILD_ARGS) all');
+    expect(makefile).toContain('$(SYDEV_BEAR) $(MAKE) -C $(WORKSPACE_base) $(BASE_BUILD_ARGS) all');
     expect(makefile).toContain('$(MAKE) -C $(WORKSPACE_base) $(BASE_CLEAN_ARGS) clean');
-    expect(makefile).toContain('bear --append -- rl-build build --project=demo $(RL_BUILD_ARGS)');
+    expect(makefile).toContain('$(SYDEV_BEAR) rl-build build --project=demo $(RL_BUILD_ARGS)');
     expect(makefile).toContain('rl-build clean --project=demo $(RL_CLEAN_ARGS)');
     expect(readFileSync(demoConfigMk, 'utf-8')).toBe('SYLIXOS_BASE_PATH = /tmp/keep-me\nPLATFORM_NAME = OLD\n');
   });
@@ -154,7 +156,7 @@ describe('BuildRunner', () => {
     runner.ensureMakefile();
 
     const makefile = readFileSync(join(workspaceRoot, '.sydev', 'Makefile'), 'utf-8');
-    expect(makefile).toContain('bear --append -- rl-build build --project=demo $(RL_BUILD_ARGS)');
+    expect(makefile).toContain('$(SYDEV_BEAR) rl-build build --project=demo $(RL_BUILD_ARGS)');
     expect(makefile).toContain('rl-build clean --project=demo $(RL_CLEAN_ARGS)');
     expect(makefile).toContain('\tcp /tmp/custom.so /tmp/destination');
     expect(makefile).toContain('__demo:');
@@ -254,5 +256,101 @@ describe('BuildRunner', () => {
 
     mockProc.emit('close', 0);
     await promise;
+  });
+
+  it('生成的 Makefile 在 bear 未安装时也能执行（SYDEV_BEAR 可为空）', () => {
+    const project = { name: 'demo', path: join(workspaceRoot, 'demo') };
+    const runner = new BuildRunner([project], workspaceRoot);
+    runner.ensureMakefile();
+
+    const makefile = readFileSync(join(workspaceRoot, '.sydev', 'Makefile'), 'utf-8');
+    expect(makefile).toContain('SYDEV_BEAR ?= $(if $(shell command -v bear 2>/dev/null),bear --append --,)');
+    expect(makefile).not.toContain('\tbear --append --');
+  });
+
+  it('build 前同步 SYLIXOS_BASE_PATH 时保留 GB2312 注释字节，并正确写入含中文的路径', async () => {
+    const mockProc = createMockProcess();
+    vi.mocked(spawn).mockReturnValue(mockProc);
+
+    const realevoDir = join(workspaceRoot, '.realevo');
+    const basePath = join(workspaceRoot, '中文目录', 'base');
+    const configMkPath = join(workspaceRoot, 'demo', 'config.mk');
+    mkdirSync(realevoDir, { recursive: true });
+    mkdirSync(basePath, { recursive: true });
+    writeFileSync(join(basePath, 'Makefile'), 'all:\n', 'utf-8');
+    writeFileSync(join(realevoDir, 'config.json'), JSON.stringify({ base: basePath }), 'utf-8');
+    // “文件名” 的 GB2312 编码
+    const gbComment = Buffer.from([0xce, 0xc4, 0xbc, 0xfe, 0xc3, 0xfb]);
+    writeFileSync(configMkPath, Buffer.concat([
+      Buffer.from('# '), gbComment, Buffer.from('\nSYLIXOS_BASE_PATH := /tmp/wrong\n'),
+    ]));
+
+    const project = { name: 'demo', path: join(workspaceRoot, 'demo') };
+    const runner = new BuildRunner([project], workspaceRoot);
+    runner.ensureMakefile();
+    const promise = runner.buildOne(project);
+
+    const bytes = readFileSync(configMkPath);
+    expect(bytes.subarray(2, 8).equals(gbComment)).toBe(true);
+    expect(bytes.subarray(9).toString('utf-8')).toBe(`SYLIXOS_BASE_PATH := ${basePath}\n`);
+
+    mockProc.emit('close', 0);
+    await promise;
+  });
+
+  it('优先使用 workspace.json 记录的 basePath（RealEvo 4.x 编译 Base 前 config.json 仍指向安装目录）', () => {
+    const realevoDir = join(workspaceRoot, '.realevo');
+    const basePath = join(realevoDir, 'base');
+    mkdirSync(basePath, { recursive: true });
+    writeFileSync(join(basePath, 'Makefile'), 'all:\n', 'utf-8');
+    writeFileSync(join(realevoDir, 'config.json'), JSON.stringify({ base: '/opt/rs4/bases/default_compiled' }), 'utf-8');
+    writeFileSync(join(realevoDir, 'workspace.json'), JSON.stringify({ basePath }), 'utf-8');
+
+    const runner = new BuildRunner([], workspaceRoot, 'stream4');
+    expect(runner.getProjects()).toEqual([{ name: 'base', path: basePath }]);
+  });
+
+  it('RealEvo 4.x：工程用 rl-project build，base 用 rl-base build 并重新注册 workspace', () => {
+    const realevoDir = join(workspaceRoot, '.realevo');
+    const basePath = join(realevoDir, 'base');
+    mkdirSync(basePath, { recursive: true });
+    writeFileSync(join(basePath, 'Makefile'), 'all:\n', 'utf-8');
+    writeFileSync(join(realevoDir, 'config.json'), JSON.stringify({ base: basePath }), 'utf-8');
+
+    const project = { name: 'demo', path: join(workspaceRoot, 'demo') };
+    const runner = new BuildRunner([project], workspaceRoot, 'stream4');
+    runner.ensureMakefile();
+
+    const makefile = readFileSync(join(workspaceRoot, '.sydev', 'Makefile'), 'utf-8');
+    expect(makefile).toContain('$(SYDEV_BEAR) rl-base build --path=$(WORKSPACE_base) $(BASE_BUILD_ARGS)');
+    expect(makefile).toContain('rl-workspace init --base=$(WORKSPACE_base)');
+    expect(makefile).toContain('$(SYDEV_BEAR) rl-project build --project=demo --step=check,config,build $(RL_BUILD_ARGS)');
+    expect(makefile).toContain('rl-project build --project=demo --step=clean $(RL_CLEAN_ARGS)');
+    expect(makefile).not.toContain('rl-build');
+  });
+
+  it('RealEvo 4.x：base 编译时去掉 rl-base 不支持的 -j 参数', async () => {
+    const mockProc = createMockProcess();
+    vi.mocked(spawn).mockReturnValue(mockProc);
+
+    const realevoDir = join(workspaceRoot, '.realevo');
+    const basePath = join(realevoDir, 'base');
+    mkdirSync(basePath, { recursive: true });
+    writeFileSync(join(basePath, 'Makefile'), 'all:\n', 'utf-8');
+    writeFileSync(join(realevoDir, 'config.json'), JSON.stringify({ base: basePath }), 'utf-8');
+
+    const runner = new BuildRunner([], workspaceRoot, 'stream4');
+    runner.ensureMakefile();
+    const baseProject = runner.getProjects().find((project) => project.name === 'base')!;
+
+    const promise = runner.buildOne(baseProject, { extraArgs: ['-j', '8', '--verbose'] });
+    mockProc.emit('close', 0);
+    await promise;
+
+    expect(spawn).toHaveBeenCalledWith(
+      'make',
+      ['-f', join(workspaceRoot, '.sydev', 'Makefile'), 'base', 'RL_BUILD_ARGS=--parallel=8 --verbose', 'BASE_BUILD_ARGS=--verbose'],
+      { cwd: workspaceRoot, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
   });
 });

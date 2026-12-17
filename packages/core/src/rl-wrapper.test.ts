@@ -9,6 +9,9 @@ import { tmpdir } from 'os';
 
 vi.mock('child_process');
 
+// 这些用例覆盖旧版 RealEvo-Stream 接口，固定 flavor，避免受本机 PATH 上 RealEvo 4.x 的影响
+process.env.SYDEV_RL_FLAVOR = 'legacy';
+
 describe('executeRlCommand', () => {
   beforeEach(() => {
     vi.clearAllMocks();

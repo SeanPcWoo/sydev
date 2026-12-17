@@ -14,7 +14,7 @@ export const rebuildCommand = new Command('rebuild')
 示例:
   $ sydev rebuild                  # 交互式选择工程
   $ sydev rebuild libcpu           # 重新编译指定工程
-  $ sydev rebuild libcpu -- --parallel=4   # 透传 rl-build build 参数
+  $ sydev rebuild libcpu -- --parallel=4   # 透传给 rl-build / rl-project build
   $ sydev rebuild base -- -j4      # 透传 make 参数给 base
 `)
   .action(async (projectArg: string | undefined, opts: { quiet?: boolean }) => {

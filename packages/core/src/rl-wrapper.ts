@@ -3,6 +3,14 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync, rmSync, readdirSync
 import { join } from 'path';
 import { ProgressReporter } from './progress-reporter.js';
 import { REQUIRED_BASE_COMPONENTS } from './constants.js';
+import { readByteText, writeByteText, toByteString, escapeReplacement } from './byte-text.js';
+import {
+  detectRealEvoFlavor,
+  findStream4Root,
+  mapVersionToStream4BaseType,
+  parsePlatformRow,
+  type RealEvoFlavor,
+} from './realevo-flavor.js';
 
 const RESEARCH_REPO = 'ssh://git@10.7.100.21:16783/sylixos/research/libsylixos.git';
 
@@ -148,9 +156,16 @@ export interface DeviceAddOptions {
 }
 
 export class RlWrapper {
-  constructor(private progressReporter: ProgressReporter) {}
+  constructor(
+    private progressReporter: ProgressReporter,
+    readonly flavor: RealEvoFlavor = detectRealEvoFlavor(),
+  ) {}
 
   async initWorkspace(config: WorkspaceInitOptions): Promise<RlCommandResult> {
+    if (this.flavor === 'stream4') {
+      return this.initWorkspaceStream4(config);
+    }
+
     this.progressReporter.emit('step', { name: '初始化 Workspace', progress: 0 });
 
     const isResearch = config.version === 'research';
@@ -188,35 +203,16 @@ export class RlWrapper {
     }
 
     if (config.cwd) {
-      syncBaseConfigMkPlatforms(config.cwd, config.basePath);
+      syncBaseConfigMkPlatforms(config.cwd, config.basePath, config.platform);
       syncWorkspaceConfig(config.cwd, config);
     }
 
     patchBaseMultiPlatformMk(config.basePath);
     dos2unixBaseMktemp(config.basePath);
 
-    try {
-      applyArm64PageShiftToBase(config, { strict: true });
-    } catch (err: any) {
-      const failure = {
-        success: false,
-        error: err.message,
-        fixSuggestion: '请检查 base/libsylixos/SylixOS/config/cpu/cpu_cfg_arm64.h 是否存在且包含 LW_CFG_ARM64_PAGE_SHIFT 宏',
-      } satisfies RlCommandResult;
-      this.progressReporter.reportError(failure.error);
-      return failure;
-    }
-
-    try {
-      applyBaseComponentsToBase(config, { strict: true });
-    } catch (err: any) {
-      const failure = {
-        success: false,
-        error: err.message,
-        fixSuggestion: '请检查 base/Makefile 的 COMPONENTS 变量，并确认所选组件名称存在于默认组件列表中',
-      } satisfies RlCommandResult;
-      this.progressReporter.reportError(failure.error);
-      return failure;
+    const postFailure = applyBaseCustomizations(config);
+    if (postFailure) {
+      return this.fail(postFailure);
     }
 
     let baseBuildResult: RlCommandResult | undefined;
@@ -242,26 +238,152 @@ export class RlWrapper {
     };
   }
 
+  /**
+   * RealEvo 4.x 初始化流程：
+   * 1. `rl-workspace init` 先建出 .realevo（平台不被已装 Base 支持时，退回母版自带平台）
+   * 2. `rl-base create --path=<basePath>` 从母版复制 Base（同样带平台回退），再把 config.mk 改成请求的平台
+   * 3. custom/research 替换 libsylixos，然后做页大小、组件裁剪、jobserver、dos2unix 等后处理
+   * 4. 需要编译时 `rl-base build`，成功后 `rl-workspace init --base=<basePath>` 把 workspace 指到新 Base
+   */
+  private async initWorkspaceStream4(config: WorkspaceInitOptions): Promise<RlCommandResult> {
+    this.progressReporter.emit('step', { name: '初始化 Workspace', progress: 0 });
+
+    const platforms = normalizePlatforms(config.platform);
+    if (platforms.length === 0) {
+      return this.fail({ success: false, error: '未指定目标平台', fixSuggestion: '请通过 --platforms 指定至少一个平台' });
+    }
+
+    const isCloneMode = config.version === 'research' || config.version === 'custom';
+    const createBase = isCloneMode || config.createbase !== false;
+    const baseType = mapVersionToStream4BaseType(config.version, config.customRepo);
+    const fallbackPlatforms = readStream4TemplatePlatforms(baseType);
+    const commonInitArgs: string[] = [];
+    if (config.debugLevel) commonInitArgs.push(`--debug-level=${config.debugLevel}`);
+    if (config.os) commonInitArgs.push(`--os=${config.os}`);
+
+    // 1. 建出 .realevo；createBase=false 时 basePath 应是已编译 Base，直接指过去
+    if (!createBase && !config.build) {
+      const initResult = await executeRlCommand(
+        'rl-workspace',
+        ['init', `--arch=${platforms.join(':')}`, `--base=${config.basePath}`, ...commonInitArgs],
+        this.progressReporter,
+        config.cwd,
+      );
+      if (!initResult.success) return this.fail(initResult);
+      syncWorkspaceConfig(config.cwd, config);
+      this.progressReporter.emit('step', { name: '初始化 Workspace', progress: 100 });
+      return initResult;
+    }
+
+    if (!existsSync(join(config.cwd, '.realevo', 'config.json'))) {
+      const bootstrap = await this.runWithPlatformFallback(
+        (arch) => ['init', `--arch=${arch}`, ...commonInitArgs],
+        'rl-workspace',
+        platforms,
+        fallbackPlatforms,
+        config.cwd,
+      );
+      if (!bootstrap.success) return this.fail(bootstrap);
+    }
+
+    // 2. 复制 Base 母版
+    if (createBase) {
+      const createResult = await this.runWithPlatformFallback(
+        (arch) => {
+          const args = ['create', `--type=${baseType}`, `--arch=${arch}`, `--path=${config.basePath}`];
+          if (config.debugLevel) args.push(`--debug-level=${config.debugLevel}`);
+          return args;
+        },
+        'rl-base',
+        platforms,
+        fallbackPlatforms,
+        config.cwd,
+      );
+      if (!createResult.success) return this.fail(createResult);
+
+      // 3. 替换内核 + 后处理
+      if (isCloneMode) {
+        const cloneResult = await cloneLibsylixosForWorkspace(config, this.progressReporter);
+        if (!cloneResult.success) {
+          return this.fail({ ...cloneResult, error: cloneResult.error ?? 'libsylixos 仓库替换失败' });
+        }
+      }
+
+      applyPlatformsToBaseConfigMk(config.basePath, platforms);
+      patchBaseMultiPlatformMk(config.basePath);
+      dos2unixBaseMktemp(config.basePath);
+      const postFailure = applyBaseCustomizations(config);
+      if (postFailure) return this.fail(postFailure);
+    }
+
+    syncWorkspaceConfig(config.cwd, config);
+
+    // 4. 编译并注册 Base
+    if (config.build) {
+      this.progressReporter.emit('step', { name: '编译 Base', progress: 0 });
+      const buildResult = await executeRlCommand(
+        'rl-base',
+        ['build', `--path=${config.basePath}`],
+        this.progressReporter,
+        config.cwd,
+        null,
+      );
+      if (!buildResult.success) {
+        return this.fail({ ...buildResult, error: `base 编译失败: ${buildResult.error ?? '未知错误'}` });
+      }
+      this.progressReporter.emit('step', { name: '编译 Base', progress: 100 });
+
+      const registerResult = await executeRlCommand(
+        'rl-workspace',
+        ['init', `--arch=${platforms.join(':')}`, `--base=${config.basePath}`, ...commonInitArgs],
+        this.progressReporter,
+        config.cwd,
+      );
+      if (!registerResult.success) return this.fail(registerResult);
+    } else {
+      this.progressReporter.emit('output',
+        `Base 尚未编译。RealEvo 4.x 只接受已编译的 Base，请执行 sydev build base，编译完成后会自动把 workspace 指向 ${config.basePath}\n`);
+    }
+
+    this.progressReporter.emit('step', { name: '初始化 Workspace', progress: 100 });
+    return { success: true };
+  }
+
+  /** 先用请求的第一个平台执行，若 RealEvo 4.x 报“没有 Base 支持平台”，改用母版自带平台重试 */
+  private async runWithPlatformFallback(
+    buildArgs: (arch: string) => string[],
+    command: string,
+    platforms: string[],
+    fallbackPlatforms: string[],
+    cwd: string,
+  ): Promise<RlCommandResult> {
+    const first = await executeRlCommand(command, buildArgs(platforms[0]), this.progressReporter, cwd);
+    if (first.success) return first;
+
+    const output = `${first.stdout ?? ''}\n${first.stderr ?? ''}`;
+    const fallback = fallbackPlatforms.find((platform) => platform !== platforms[0]);
+    if (!/没有 Base 支持平台|not supported/i.test(output) || !fallback) {
+      return first;
+    }
+
+    this.progressReporter.emit('output',
+      `${command}: 已装 Base 不支持 ${platforms[0]}，先按 ${fallback} 创建，随后改写为 ${platforms.join(' ')}\n`);
+    return executeRlCommand(command, buildArgs(fallback), this.progressReporter, cwd);
+  }
+
+  private fail(result: RlCommandResult): RlCommandResult {
+    this.progressReporter.reportError(result.error ?? '执行失败');
+    return result;
+  }
+
   async createProject(config: ProjectCreateOptions): Promise<RlCommandResult> {
     this.progressReporter.emit('step', { name: `创建项目 ${config.name}`, progress: 0 });
 
-    const args = [
-      'create',
-      `--name=${config.name}`
-    ];
-    // --source 和 --template 互斥，source 优先
-    if (config.source) {
-      args.push(`--source=${config.source}`);
-      if (config.branch) args.push(`--branch=${config.branch}`);
-      args.push('--quiet');
-    } else {
-      if (config.template) args.push(`--template=${config.template}`);
-    }
-    if (config.type) args.push(`--type=${config.type}`);
-    if (config.debugLevel) args.push(`--debug-level=${config.debugLevel}`);
-    if (config.makeTool) args.push(`--make-tool=${config.makeTool}`);
+    const args = this.flavor === 'stream4'
+      ? buildStream4ProjectArgs(config)
+      : buildLegacyProjectArgs(config);
 
-    const result = await executeRlCommand('rl-project', args, this.progressReporter, config.cwd);
+    const result = await executeRlCommand('rl-project', args, this.progressReporter, config.cwd, config.source ? 600_000 : 120_000);
     if (result.success) {
       this.progressReporter.emit('step', { name: `创建项目 ${config.name}`, progress: 100 });
     } else {
@@ -296,27 +418,152 @@ export class RlWrapper {
   }
 }
 
-function syncBaseConfigMkPlatforms(workspaceRoot: string, fallbackBasePath?: string): void {
-  const realevoConfigPath = join(workspaceRoot, '.realevo', 'config.json');
-  if (!existsSync(realevoConfigPath)) {
-    return;
+function buildLegacyProjectArgs(config: ProjectCreateOptions): string[] {
+  const args = [
+    'create',
+    `--name=${config.name}`
+  ];
+  // --source 和 --template 互斥，source 优先
+  if (config.source) {
+    args.push(`--source=${config.source}`);
+    if (config.branch) args.push(`--branch=${config.branch}`);
+    args.push('--quiet');
+  } else {
+    if (config.template) args.push(`--template=${config.template}`);
+  }
+  if (config.type) args.push(`--type=${config.type}`);
+  if (config.debugLevel) args.push(`--debug-level=${config.debugLevel}`);
+  if (config.makeTool) args.push(`--make-tool=${config.makeTool}`);
+  return args;
+}
+
+/**
+ * RealEvo 4.x：导入走 `rl-project import`（支持 git 地址 + --branch），
+ * 新建走 `rl-project create --template=<类型>_<模板>`（如 cmake_app、realevo_ko）。
+ */
+export function buildStream4ProjectArgs(config: ProjectCreateOptions): string[] {
+  if (config.source) {
+    const args = ['import', `--source=${config.source}`, `--name=${config.name}`];
+    if (config.branch) args.push(`--branch=${config.branch}`);
+    if (config.type === 'cmake' || config.type === 'realevo') args.push(`--type=${config.type}`);
+    if (config.debugLevel) args.push(`--debug-level=${config.debugLevel}`);
+    if (config.makeTool) args.push(`--make-tool=${config.makeTool}`);
+    return args;
+  }
+
+  const args = ['create', `--name=${config.name}`, `--template=${resolveStream4Template(config.template, config.type)}`];
+  if (config.debugLevel) args.push(`--debug-level=${config.debugLevel}`);
+  return args;
+}
+
+/** `app` + `cmake` → `cmake_app`；已是完整模板名（含下划线前缀 cmake_/realevo_）则原样使用 */
+export function resolveStream4Template(template: string | undefined, type: string | undefined): string {
+  const name = template?.trim() || 'app';
+  if (/^(cmake|realevo)_/.test(name)) return name;
+  const prefix = type === 'realevo' ? 'realevo' : 'cmake';
+  return `${prefix}_${name}`;
+}
+
+/** 读取 RealEvo 4.x 母版 bases/<type>/config.mk 里声明的平台，用作“平台不受支持”时的回退 */
+function readStream4TemplatePlatforms(baseType: string): string[] {
+  const root = findStream4Root();
+  const candidates = root ? [join(root, 'bases', baseType, 'config.mk')] : [];
+  for (const configMk of candidates) {
+    try {
+      const match = readByteText(configMk).match(/^\s*PLATFORMS\s*[:?+]?=(.*)$/m);
+      const platforms = normalizePlatforms((match?.[1] ?? '').trim().split(/\s+/));
+      if (platforms.length > 0) return platforms;
+    } catch {
+      // 忽略
+    }
+  }
+  return ['ARM64_GENERIC'];
+}
+
+/**
+ * 把 Base config.mk 的 PLATFORMS 改成请求的平台，并按 platforms.mk 中第一个平台的定义同步
+ * TOOLCHAIN_PREFIX / CPU_TYPE / FPU_TYPE（RealEvo 4.x 的 rl-base create 只按创建时的平台写这几项）。
+ */
+export function applyPlatformsToBaseConfigMk(basePath: string, platforms: string[]): boolean {
+  const configMkPath = join(basePath, 'config.mk');
+  if (!existsSync(configMkPath) || platforms.length === 0) return false;
+
+  const content = readByteText(configMkPath);
+  let next = setMakeVariable(content, 'PLATFORMS', platforms.join(' '));
+
+  const platformsMkPath = join(basePath, 'platforms.mk');
+  if (existsSync(platformsMkPath)) {
+    const row = parsePlatformRow(readByteText(platformsMkPath), platforms[0]);
+    if (row) {
+      next = setMakeVariable(next, 'TOOLCHAIN_PREFIX', row.toolchainPrefix, false);
+      next = setMakeVariable(next, 'CPU_TYPE', row.cpuType, false);
+      if (row.fpuType !== 'auto') {
+        next = setMakeVariable(next, 'FPU_TYPE', row.fpuType, false);
+      }
+    }
+  }
+
+  if (next === content) return false;
+  writeByteText(configMkPath, next);
+  return true;
+}
+
+/** 修改 `NAME := value` 形式的 make 变量（保留原赋值符）；不存在时 append=true 则追加 */
+function setMakeVariable(content: string, name: string, value: string, append = true): string {
+  const pattern = new RegExp(`^(\\s*${name}\\s*)([:?+]?=)[^\\r\\n]*`, 'm');
+  const byteValue = escapeReplacement(toByteString(value));
+  if (pattern.test(content)) {
+    return content.replace(pattern, `$1$2 ${byteValue}`);
+  }
+  return append ? appendPlatformsLine(content, `${name} := ${toByteString(value)}`) : content;
+}
+
+/** 页大小与组件裁剪；失败时返回错误结果 */
+function applyBaseCustomizations(config: WorkspaceInitOptions): RlCommandResult | undefined {
+  try {
+    applyArm64PageShiftToBase(config, { strict: true });
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err.message,
+      fixSuggestion: '请检查 base/libsylixos/SylixOS/config/cpu/cpu_cfg_arm64.h 是否存在且包含 LW_CFG_ARM64_PAGE_SHIFT 宏',
+    };
   }
 
   try {
-    const raw = JSON.parse(readFileSync(realevoConfigPath, 'utf-8')) as {
-      base?: unknown;
-      platforms?: unknown;
+    applyBaseComponentsToBase(config, { strict: true });
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err.message,
+      fixSuggestion: '请检查 base/Makefile 的 COMPONENTS 变量，并确认所选组件名称存在于默认组件列表中',
     };
+  }
+  return undefined;
+}
 
-    const platforms = normalizePlatforms(raw.platforms);
-    if (platforms.length === 0) {
-      return;
+
+/**
+ * 把 base/config.mk 的 PLATFORMS 同步为本次请求的平台；未传平台时回退读取 .realevo/config.json。
+ * Base 路径优先取 .realevo/config.json 的 base（旧版 rl-workspace 可能改写 Base 位置），其次用传入的 basePath。
+ */
+function syncBaseConfigMkPlatforms(workspaceRoot: string, fallbackBasePath?: string, requestedPlatforms?: unknown): void {
+  try {
+    let platforms = normalizePlatforms(requestedPlatforms);
+    let basePath = fallbackBasePath;
+
+    const realevoConfigPath = join(workspaceRoot, '.realevo', 'config.json');
+    if (existsSync(realevoConfigPath)) {
+      const raw = JSON.parse(readFileSync(realevoConfigPath, 'utf-8')) as { base?: unknown; platforms?: unknown };
+      if (platforms.length === 0) {
+        platforms = normalizePlatforms(raw.platforms);
+      }
+      if (typeof raw.base === 'string' && raw.base.trim() && existsSync(join(raw.base.trim(), 'config.mk'))) {
+        basePath = raw.base.trim();
+      }
     }
 
-    const basePath = typeof raw.base === 'string' && raw.base.trim()
-      ? raw.base.trim()
-      : fallbackBasePath;
-    if (!basePath) {
+    if (platforms.length === 0 || !basePath) {
       return;
     }
 
@@ -325,15 +572,10 @@ function syncBaseConfigMkPlatforms(workspaceRoot: string, fallbackBasePath?: str
       return;
     }
 
-    const content = readFileSync(configMkPath, 'utf-8');
-    const normalizedPlatforms = platforms.join(' ');
-    const replacementLine = `PLATFORMS := ${normalizedPlatforms}`;
-    const nextContent = /^\s*PLATFORMS\s*[:?+]?=.*$/m.test(content)
-      ? content.replace(/^(\s*PLATFORMS\s*)([:?+]?=).*$/m, `$1$2 ${normalizedPlatforms}`)
-      : appendPlatformsLine(content, replacementLine);
-
+    const content = readByteText(configMkPath);
+    const nextContent = setMakeVariable(content, 'PLATFORMS', platforms.join(' '));
     if (nextContent !== content) {
-      writeFileSync(configMkPath, nextContent, 'utf-8');
+      writeByteText(configMkPath, nextContent);
     }
   } catch {
     // 同步失败不影响 rl-workspace 原始执行结果，保持 best-effort。
@@ -526,7 +768,7 @@ export function applyArm64PageShiftToBase(
     return false;
   }
 
-  const content = readFileSync(headerPath, 'utf-8');
+  const content = readByteText(headerPath);
   const match = content.match(/^(\s*#\s*define\s+LW_CFG_ARM64_PAGE_SHIFT\s+)(\d+)(\b.*)$/m);
   if (!match) {
     if (options?.strict) {
@@ -543,7 +785,7 @@ export function applyArm64PageShiftToBase(
     /^(\s*#\s*define\s+LW_CFG_ARM64_PAGE_SHIFT\s+)\d+(\b.*)$/m,
     `$1${config.arm64PageShift}$2`
   );
-  writeFileSync(headerPath, nextContent, 'utf-8');
+  writeByteText(headerPath, nextContent);
   return true;
 }
 
@@ -564,7 +806,7 @@ export function applyBaseComponentsToBase(
     return false;
   }
 
-  const content = readFileSync(makefilePath, 'utf-8');
+  const content = readByteText(makefilePath);
   const eol = content.includes('\r\n') ? '\r\n' : '\n';
   const lines = content.split(/\r?\n/);
   const componentsBlockRange = findBaseComponentsBlock(lines);
@@ -610,7 +852,7 @@ export function applyBaseComponentsToBase(
     return false;
   }
 
-  writeFileSync(makefilePath, nextContent, 'utf-8');
+  writeByteText(makefilePath, nextContent);
   return true;
 }
 
@@ -762,10 +1004,10 @@ export function patchBaseMultiPlatformMk(basePath: string): boolean {
   let anyChanged = false;
   for (const mkPath of targets) {
     if (!existsSync(mkPath)) continue;
-    const content = readFileSync(mkPath, 'utf-8');
+    const content = readByteText(mkPath);
     const next = applyJobserverPatch(content);
     if (next !== content) {
-      writeFileSync(mkPath, next, 'utf-8');
+      writeByteText(mkPath, next);
       anyChanged = true;
     }
   }
@@ -784,9 +1026,9 @@ export function dos2unixRecursive(dirPath: string): void {
     if (st.isDirectory()) {
       dos2unixRecursive(fullPath);
     } else if (st.isFile()) {
-      const content = readFileSync(fullPath, 'utf-8');
+      const content = readFileSync(fullPath);
       if (content.includes('\r\n')) {
-        writeFileSync(fullPath, content.replace(/\r\n/g, '\n'), 'utf-8');
+        writeFileSync(fullPath, Buffer.from(content.toString('latin1').replace(/\r\n/g, '\n'), 'latin1'));
       }
     }
   }

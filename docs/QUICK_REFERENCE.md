@@ -64,7 +64,8 @@ sydev template apply --help
 
 - `build` / `clean` / `rebuild` 当前没有 `--all`
 - `build` 可以执行 `.sydev/Makefile` 中的构建模板，如 `sydev build __demo`
-- `.sydev/Makefile` 里 `base` target 使用 `make`，其它工程 target 调用 `rl-build`
+- `.sydev/Makefile` 里 `base` target 使用 `make`，其它工程 target 调用 `rl-build`；RealEvo 4.x 下分别是 `rl-base build` 和 `rl-project build`（见 [REALEVO4.md](./REALEVO4.md)）
+- `bear` 是可选的：没装时 `.sydev/Makefile` 直接执行编译命令
 - `build` / `clean` / `rebuild` 执行前会自动同步目标工程 `config.mk` 里的 `SYLIXOS_BASE_PATH`
 - `sydev build base -- -j<N>` 会自动修补 base 的 `Makefile` 和 `multi-platform.mk`，让 jobserver 并行度能正确透传；`workspace init` 也会自动修补
 - `workspace init` / `template apply` 可以通过 `baseComponents` 预先裁剪 base `Makefile` 的 `COMPONENTS`

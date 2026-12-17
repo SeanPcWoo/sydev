@@ -21,7 +21,7 @@ projectCommand
   .option('--name <name>', '项目名称')
   .option('--source <url>', 'Git 仓库地址 (mode=import 时需要)')
   .option('--branch <branch>', 'Git 分支 (mode=import 时需要)')
-  .option('--template <template>', '项目模板 (app|lib|common|ko|python_native_lib|uorb_pubsub|vsoa_pubsub|fast_dds_pubsub)')
+  .option('--template <template>', '项目模板 (app|lib|common|ko|bsp|python_native_lib|uorb_pubsub|vsoa_pubsub|fast_dds_pubsub；RealEvo 4.x 也可写 cmake_app 等完整模板名)')
   .option('--type <type>', '构建类型 (cmake|automake|realevo|ros2|python|cython|go|javascript)')
   .option('--debug-level <level>', '调试级别 (release|debug)')
   .option('--make-tool <tool>', '构建工具 (make|ninja)')

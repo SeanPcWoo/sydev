@@ -1,6 +1,6 @@
 {
   "name": "@sydev/core",
-  "version": "0.4.16",
+  "version": "0.5.0",
   "description": "SyDev 核心业务逻辑",
   "type": "module",
   "main": "./src/index.ts",

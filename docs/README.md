@@ -19,6 +19,7 @@
 | [CONFIG_FILES.md](./CONFIG_FILES.md) | 想写 `--config` JSON、模板文件或 `sydev init` 配置 |
 | [UPLOAD_GUIDE.md](./UPLOAD_GUIDE.md) | 想配置 `.reproject`、理解上传规则和排错 |
 | [SKILL_INTEGRATION.md](./SKILL_INTEGRATION.md) | 想在 IDE、脚本、Agent、CI 里调用 sydev |
+| [REALEVO4.md](./REALEVO4.md) | 使用 RealEvo 4.x（rl-stream，`rl-base` / `rl-project build`）时的行为差异 |
 
 ## 你可以先看这些命令
 

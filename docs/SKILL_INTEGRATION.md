@@ -5,6 +5,8 @@
 ## 集成原则
 
 - 把 `sydev` CLI 视为稳定入口
+- 旧版 RealEvo-Stream 与 RealEvo 4.x 的命令行相同，sydev 内部自动适配；需要固定某一代时设置 `SYDEV_RL_FLAVOR=legacy|stream4`（见 [REALEVO4.md](./REALEVO4.md))
+- workspace 路径不要包含空格：SylixOS 的 Makefile 规则无法处理带空格的路径
 - 不要把 `@sydev/core` 当作对外稳定 API
 - 自动化场景尽量避免交互式命令
 - 优先使用：

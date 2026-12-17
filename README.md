@@ -19,6 +19,7 @@ sydev --help
 
 - Node.js `>= 18`
 - RealEvo-Stream 已安装，且 `rl` / `rl-workspace` / `rl-project` 等命令可用
+- 同时支持旧版 RealEvo-Stream 与 RealEvo 4.x（`rl-base`），按 PATH 自动识别，差异见 [docs/REALEVO4.md](./docs/REALEVO4.md)
 - 执行 `workspace`、`project`、`device`、`template apply`、`init` 时，需要在本机具备对应的 SylixOS/RealEvo 环境
 - `build`、`clean`、`rebuild`、`upload` 需要在有效 workspace 根目录中运行
 
@@ -100,6 +101,17 @@ sydev template apply sydev-config.json --cwd /path/to/new-ws --base-path /path/t
 ```
 
 ## 更新日志
+
+### 0.5.0
+
+- 支持 RealEvo 4.x（rl-stream）：按 PATH 自动识别（也可用 `SYDEV_RL_FLAVOR=legacy|stream4` 指定），`workspace init` 改走 `rl-base create/build` + `rl-workspace init --base`，`project create` 改走 `rl-project import/create`，`.sydev/Makefile` 改用 `rl-project build` / `rl-base build`
+- RealEvo 4.x 下母版不支持请求的平台（如 ecs 母版的 `ARM64_A55`）时，先按母版平台创建，再改写 `config.mk` 的 `PLATFORMS` / `TOOLCHAIN_PREFIX` / `CPU_TYPE` / `FPU_TYPE`
+- 修复 `sydev workspace init --version <v>` 被全局 `--version` 吞掉、只打印版本号的问题
+- 修复 `workspace init` 同步 base `PLATFORMS` 时读取旧 `.realevo/config.json`、未使用本次请求平台的问题
+- 修改 `config.mk`、`cpu_cfg_arm64.h`、base `Makefile`、`multi-platform.mk` 及 dos2unix 时按字节读写，不再把 GB2312 中文注释改成乱码
+- `.sydev/Makefile` 的 `bear` 改为可选（`$(SYDEV_BEAR)`），未安装 bear 时也能编译
+- 工程扫描同时识别 `.rlproject/`（RealEvo 4.x 工程）；工程模板支持 `bsp` 及 `cmake_app` 这类完整模板名
+- base 路径优先读取 `.realevo/workspace.json` 的 `basePath`
 
 ### 0.4.16
 
@@ -217,7 +229,7 @@ workspace/
 
 - `build` / `clean` / `rebuild` / `upload` 默认把当前目录视为 workspace 根目录
 - `project list`、`build`、`clean`、`rebuild` 等命令当前通过“一级子目录同时包含 `.project` 和 `Makefile`”来识别项目
-- `.sydev/Makefile` 的工程 target 内部调用 `rl-build`，例如 `bear --append -- rl-build build --project=<name>`
+- `.sydev/Makefile` 的工程 target 内部调用 `rl-build`，例如 `$(SYDEV_BEAR) rl-build build --project=<name>`；RealEvo 4.x 下为 `rl-project build`（`SYDEV_BEAR` 在装了 bear 时为 `bear --append --`，否则为空）
 - `build` / `clean` / `rebuild` 执行前，会先把目标工程 `config.mk` 里的 `SYLIXOS_BASE_PATH` 同步成当前 workspace 的 base 路径
 - `upload` / `device list` 会优先读取 `.realevo/devicelist.json`，若不存在再回退到 `.realevo/config.json`
 

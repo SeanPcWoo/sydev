@@ -31,6 +31,8 @@ program
   .name('sydev')
   .description('SylixOS 开发环境快速部署工具')
   .version(getVersion(), '-v, --version', '显示版本信息')
+  // 全局选项只在子命令之前解析，避免吞掉 `workspace init --version custom` 这类子命令同名选项
+  .enablePositionalOptions()
   .helpOption('-h, --help', '显示帮助信息')
   .configureHelp({
     formatHelp: (cmd, helper) => formatHelp(cmd, helper)

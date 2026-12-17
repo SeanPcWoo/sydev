@@ -15,12 +15,12 @@ export const buildCommand = new Command('build')
 \u793a\u4f8b:
   $ sydev build                  # \u4ea4\u4e92\u5f0f\u9009\u62e9\u5de5\u7a0b\u6216\u6a21\u677f
   $ sydev build libcpu           # \u7f16\u8bd1\u6307\u5b9a\u5de5\u7a0b
-  $ sydev build base             # \u5728 base \u76ee\u5f55\u6267\u884c make all
+  $ sydev build base             # \u7f16\u8bd1 base\uff08make all\uff1bRealEvo 4.x \u4e3a rl-base build\uff09
   $ sydev build init             # \u751f\u6210/\u66f4\u65b0 .sydev/Makefile
   $ sydev build init --default   # \u4ece\u5934\u91cd\u65b0\u751f\u6210 Makefile
   $ sydev build bsprk3568                # BSP \u5de5\u7a0b\uff0c\u4ea4\u4e92\u5f0f\u9009\u62e9\u677f\u5361
   $ sydev build bsprk3568 --board lubancat,adp  # \u6307\u5b9a\u677f\u5361\u7f16\u8bd1
-  $ sydev build libcpu -- --parallel=4   # \u900f\u4f20 rl-build build \u53c2\u6570
+  $ sydev build libcpu -- --parallel=4   # \u900f\u4f20\u7ed9 rl-build / rl-project build
   $ sydev build base -- -j4      # \u900f\u4f20 make \u53c2\u6570\u7ed9 base
 `)
   .action(async (projectArg: string | undefined, opts: { quiet?: boolean; board?: string }) => {
@@ -181,7 +181,7 @@ async function handleBspBoardSelection(
 // build init \u5b50\u547d\u4ee4
 buildCommand
   .command('init')
-  .description('\u751f\u6210/\u66f4\u65b0 .sydev/Makefile\uff08base target \u7528 make\uff0c\u5176\u5b83\u5de5\u7a0b target \u8c03\u7528 rl-build\uff09')
+  .description('\u751f\u6210/\u66f4\u65b0 .sydev/Makefile\uff08base target \u7528 make\uff0c\u5176\u5b83\u5de5\u7a0b target \u8c03\u7528 rl-build\uff08RealEvo 4.x \u4e3a rl-project build\uff09\uff09')
   .option('--default', '\u4ece\u5934\u91cd\u65b0\u751f\u6210 Makefile\uff08\u8986\u76d6\u7528\u6237\u4fee\u6539\uff09')
   .action(async (opts: { default?: boolean }) => {
     const scanner = new WorkspaceScanner(process.cwd());

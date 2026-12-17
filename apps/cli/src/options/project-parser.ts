@@ -9,7 +9,8 @@ export interface ProjectOptions {
   source?: string;
   branch?: string;
   // For create mode
-  template?: 'app' | 'lib' | 'common' | 'ko' | 'python_native_lib' | 'uorb_pubsub' | 'vsoa_pubsub' | 'fast_dds_pubsub';
+  // RealEvo 4.x 另支持 bsp，以及 cmake_app / realevo_ko 这类完整模板名
+  template?: 'app' | 'lib' | 'common' | 'ko' | 'bsp' | 'python_native_lib' | 'uorb_pubsub' | 'vsoa_pubsub' | 'fast_dds_pubsub' | `cmake_${string}` | `realevo_${string}`;
   type?: 'cmake' | 'automake' | 'realevo' | 'ros2' | 'python' | 'cython' | 'go' | 'javascript';
   debugLevel?: 'release' | 'debug';
   makeTool: 'make' | 'ninja';
@@ -72,11 +73,12 @@ export class ProjectOptionParser extends BaseOptionParser<ProjectOptions> {
 
     // template 验证
     const validTemplates = [
-      'app', 'lib', 'common', 'ko', 'python_native_lib',
+      'app', 'lib', 'common', 'ko', 'bsp', 'python_native_lib',
       'uorb_pubsub', 'vsoa_pubsub', 'fast_dds_pubsub'
     ];
-    if (config.template && !validTemplates.includes(config.template)) {
-      errors.push(`template must be one of: ${validTemplates.join(', ')}`);
+    const isStream4TemplateName = (name: string) => /^(cmake|realevo)_[a-z0-9_]+$/.test(name);
+    if (config.template && !validTemplates.includes(config.template) && !isStream4TemplateName(config.template)) {
+      errors.push(`template must be one of: ${validTemplates.join(', ')}, or a RealEvo 4.x template name such as cmake_app`);
     }
 
     // type 验证

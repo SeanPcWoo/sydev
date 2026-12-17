@@ -49,13 +49,14 @@ sydev build base -- -j4
 
 兼容说明：
 
-- `build` / `rebuild` 中常见的 `-j4`、`--jobs=4` 会自动转换成 `rl-build build --parallel=4`
-- `clean` 的透传参数会原样附加到 `rl-build clean`
-- `base` 目标不走 `rl-build`，而是在 base 目录执行 `make`，因此会保留原始参数，例如 `-j4`
+- `build` / `rebuild` 中常见的 `-j4`、`--jobs=4` 会自动转换成 `--parallel=4`（旧版传给 `rl-build build`，RealEvo 4.x 传给 `rl-project build`）
+- `clean` 的透传参数会原样附加到 `rl-build clean`（RealEvo 4.x 为 `rl-project build --step=clean`）
+- `base` 目标在旧版下于 base 目录执行 `make`，保留原始参数（例如 `-j4`）；RealEvo 4.x 下执行 `rl-base build`，会去掉其不支持的 `-j`
+- 两代 RealEvo 的差异见 [REALEVO4.md](./REALEVO4.md)
 
 ### 项目识别规则
 
-当前代码会把“workspace 一级子目录同时包含 `.project` 和 `Makefile`”视为一个项目。
+当前代码会把“workspace 一级子目录同时包含 `.project` 和 `Makefile`”，或“包含 `.rlproject/`”（RealEvo 4.x 工程）的目录视为一个项目。
 
 ### 两套模板概念不同
 
@@ -251,14 +252,15 @@ sydev device list
 | --- | --- |
 | `[project]` | 项目名，或 `.sydev/Makefile` 中的用户构建模板名 |
 | `--quiet` | 静默模式，不实时透传构建输出 |
-| `-- <args>` | 普通工程透传给 `rl-build build`，`base` 透传给 base 目录下的 `make all` |
+| `-- <args>` | 普通工程透传给 `rl-build build`（4.x：`rl-project build`），`base` 透传给 base 目录下的 `make all`（4.x：`rl-base build`） |
 
 #### 行为说明
 
 - 无参数时会弹出多选框
 - 交互模式里除了项目，还会列出 `.sydev/Makefile` 中可识别的用户构建模板
 - 指定 `project` 参数时，先按项目名匹配，找不到再按构建模板名匹配
-- `project=base` 时会在 base 目录执行 `make all`
+- `project=base` 时会在 base 目录执行 `make all`；RealEvo 4.x 下改为 `rl-base build`，成功后执行 `rl-workspace init --base` 把 workspace 指向这份 Base
+- BSP 工程（名称以 `bsp` 开头）会先选择板卡：交互多选，或 `--board aio,lubancat`，结果写回 BSP `Makefile` 的 `BOARD_LIST`
 - 执行前会把目标工程 `config.mk` 里的 `SYLIXOS_BASE_PATH` 同步为当前 workspace 的 base 路径
 - `project=base` 且透传了 `-j<N>` 参数时，会自动检测并修补 `base/Makefile` 和 `base/libsylixos/SylixOS/mktemp/multi-platform.mk` 的 jobserver 支持（已修补的跳过），确保并行度能正确传递给子 make
 - 当前没有 `--all` 选项
@@ -278,7 +280,9 @@ sydev build libcpu -- -j4
 
 ### `sydev build init`
 
-生成或更新 `.sydev/Makefile`，让你可以脱离 sydev 直接使用 `make -f .sydev/Makefile <target>`。其中 `base` target 在 base 目录执行 `make`，其它工程 target 内部调用 `rl-build`。
+生成或更新 `.sydev/Makefile`，让你可以脱离 sydev 直接使用 `make -f .sydev/Makefile <target>`。其中 `base` target 在 base 目录执行 `make`（4.x：`rl-base build`），其它工程 target 内部调用 `rl-build`（4.x：`rl-project build`）。
+
+编译命令前缀为 `$(SYDEV_BEAR)`：安装了 `bear` 时等于 `bear --append --`，用来生成 `compile_commands.json`；未安装时为空，直接执行编译。可用 `make -f .sydev/Makefile demo SYDEV_BEAR=` 强制关闭。
 
 #### 选项
 

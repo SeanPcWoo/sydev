@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
 import type { ScannedProject } from './workspace-scanner.js';
 import { patchBaseMultiPlatformMk, dos2unixBaseMktemp } from './rl-wrapper.js';
+import { readByteText, writeByteText, toByteString, escapeReplacement } from './byte-text.js';
+import { detectRealEvoFlavor, type RealEvoFlavor } from './realevo-flavor.js';
 
 export interface BuildOptions {
   extraArgs?: string[];  // -- 之后透传给 rl-build / Makefile 模板的自定义参数
@@ -97,6 +99,20 @@ function normalizeBuildExtraArgs(extraArgs: string[]): string[] {
   }
 
   return normalized;
+}
+
+/** rl-base build 不接受 make 的 -j 参数（并行度由 rl-base 自行决定），透传前去掉 */
+function stripMakeJobArgs(extraArgs: string[]): string[] {
+  const result: string[] = [];
+  for (let i = 0; i < extraArgs.length; i++) {
+    const arg = extraArgs[i];
+    if (/^-j\d*$/.test(arg) || /^--jobs(=\d+)?$/.test(arg)) {
+      if ((arg === '-j' || arg === '--jobs') && /^\d+$/.test(extraArgs[i + 1] ?? '')) i++;
+      continue;
+    }
+    result.push(arg);
+  }
+  return result;
 }
 
 function formatExtraArgsForMake(extraArgs: string[]): string {
@@ -195,18 +211,14 @@ export class BuildRunner extends EventEmitter {
   private basePath: string | undefined;
   private makefilePath: string;
 
-  constructor(projects: ScannedProject[], private workspaceRoot: string) {
+  readonly flavor: RealEvoFlavor;
+
+  constructor(projects: ScannedProject[], private workspaceRoot: string, flavor?: RealEvoFlavor) {
     super();
+    this.flavor = flavor ?? detectRealEvoFlavor();
     this.projects = [...projects];
     this.makefilePath = join(workspaceRoot, '.sydev', 'Makefile');
-    // Read basePath from .realevo/config.json
-    try {
-      const raw = readFileSync(join(workspaceRoot, '.realevo', 'config.json'), 'utf-8');
-      const config = JSON.parse(raw);
-      this.basePath = config.base;
-    } catch {
-      // config.json not found or invalid
-    }
+    this.basePath = resolveWorkspaceBasePath(workspaceRoot);
     // 自动添加 base 工程（如果存在 Makefile）
     if (this.basePath && existsSync(join(this.basePath, 'Makefile'))) {
       const hasBase = this.projects.some(p => p.name === 'base');
@@ -275,15 +287,26 @@ export class BuildRunner extends EventEmitter {
     lines.push(`# ${n}`);
     lines.push('#' + '*'.repeat(79));
     lines.push(`${n}:`);
+    const stream4 = this.flavor === 'stream4';
     if (this.isBaseProject(project)) {
-      lines.push(`\tbear --append -- $(MAKE) -C $(WORKSPACE_${n}) $(BASE_BUILD_ARGS) all`);
+      if (stream4) {
+        // RealEvo 4.x：rl-base build 自带工具链环境；编译后把 workspace 指向这份 Base
+        lines.push(`\t$(SYDEV_BEAR) rl-base build --path=$(WORKSPACE_${n}) $(BASE_BUILD_ARGS)`);
+        lines.push(`\trl-workspace init --base=$(WORKSPACE_${n})`);
+      } else {
+        lines.push(`\t$(SYDEV_BEAR) $(MAKE) -C $(WORKSPACE_${n}) $(BASE_BUILD_ARGS) all`);
+      }
+    } else if (stream4) {
+      lines.push(`\t$(SYDEV_BEAR) rl-project build --project=${n} --step=check,config,build $(RL_BUILD_ARGS)`);
     } else {
-      lines.push(`\tbear --append -- rl-build build --project=${n} $(RL_BUILD_ARGS)`);
+      lines.push(`\t$(SYDEV_BEAR) rl-build build --project=${n} $(RL_BUILD_ARGS)`);
     }
     lines.push('');
     lines.push(`clean-${n}:`);
     if (this.isBaseProject(project)) {
       lines.push(`\t$(MAKE) -C $(WORKSPACE_${n}) $(BASE_CLEAN_ARGS) clean`);
+    } else if (stream4) {
+      lines.push(`\trl-project build --project=${n} --step=clean $(RL_CLEAN_ARGS)`);
     } else {
       lines.push(`\trl-build clean --project=${n} $(RL_CLEAN_ARGS)`);
     }
@@ -302,6 +325,9 @@ export class BuildRunner extends EventEmitter {
       '# SylixOS Workspace Makefile',
       '# 由 sydev 自动生成/更新',
       '# __ 开头的 target 为用户编译模板，sydev 不会修改',
+      '',
+      '# 安装了 bear 时生成 compile_commands.json；未安装时直接执行编译命令',
+      'SYDEV_BEAR ?= $(if $(shell command -v bear 2>/dev/null),bear --append --,)',
       '',
     ];
 
@@ -508,15 +534,17 @@ export class BuildRunner extends EventEmitter {
       return;
     }
 
-    const content = readFileSync(configMkPath, 'utf-8');
+    // config.mk 常含 GB2312 中文注释，按字节读写，避免被改成 U+FFFD
+    const content = readByteText(configMkPath);
+    const basePathBytes = toByteString(this.basePath);
     let nextContent = /^\s*SYLIXOS_BASE_PATH\s*[:?+]?=.*$/m.test(content)
-      ? content.replace(/^(\s*SYLIXOS_BASE_PATH\s*)([:?+]?=).*$/m, `$1$2 ${this.basePath}`)
-      : appendConfigLine(content, `SYLIXOS_BASE_PATH = ${this.basePath}`);
+      ? content.replace(/^(\s*SYLIXOS_BASE_PATH\s*)([:?+]?=).*$/m, `$1$2 ${escapeReplacement(basePathBytes)}`)
+      : appendConfigLine(content, `SYLIXOS_BASE_PATH = ${basePathBytes}`);
 
     // 若 base 的 config.mk 启用了 MULTI_PLATFORM_BUILD，则在工程 config.mk 中插入/更新 PLATFORM_NAME
     const baseConfigMkPath = join(this.basePath, 'config.mk');
     try {
-      const baseContent = readFileSync(baseConfigMkPath, 'utf-8');
+      const baseContent = readByteText(baseConfigMkPath);
       const multiMatch = baseContent.match(/^MULTI_PLATFORM_BUILD\s*[:?+]?=\s*(.+)$/m);
       if (multiMatch && multiMatch[1].trim().toLowerCase() === 'yes') {
         const platformsMatch = baseContent.match(/^PLATFORMS\s*[:?+]?=\s*(.+)$/m);
@@ -541,7 +569,7 @@ export class BuildRunner extends EventEmitter {
     }
 
     if (nextContent !== content) {
-      writeFileSync(configMkPath, nextContent, 'utf-8');
+      writeByteText(configMkPath, nextContent);
     }
   }
 
@@ -575,7 +603,9 @@ export class BuildRunner extends EventEmitter {
     if (options?.extraArgs && options.extraArgs.length > 0) {
       if (targetType === 'build' || targetType === 'rebuild' || targetType === 'template') {
         const rlBuildArgs = formatExtraArgsForMake(normalizeBuildExtraArgs(options.extraArgs));
-        const baseBuildArgs = formatExtraArgsForMake(options.extraArgs);
+        const baseBuildArgs = formatExtraArgsForMake(
+          this.flavor === 'stream4' ? stripMakeJobArgs(options.extraArgs) : options.extraArgs
+        );
 
         if (rlBuildArgs) {
           args.push(`RL_BUILD_ARGS=${rlBuildArgs}`);
@@ -786,4 +816,23 @@ export class BuildRunner extends EventEmitter {
   async rebuildOne(project: ScannedProject, options?: BuildOptions): Promise<BuildProjectResult> {
     return this.runTarget(project, `rebuild-${project.name}`, 'rebuild', options);
   }
+}
+
+/**
+ * 当前 workspace 的 Base 路径：
+ * 优先取 sydev 记录的 .realevo/workspace.json basePath（RealEvo 4.x 在 Base 编译前，config.json 仍指向安装目录里的预编译 Base），
+ * 其次取 .realevo/config.json 的 base。只接受含 Makefile 的目录。
+ */
+export function resolveWorkspaceBasePath(workspaceRoot: string): string | undefined {
+  const candidates: string[] = [];
+  for (const [file, key] of [['workspace.json', 'basePath'], ['config.json', 'base']] as const) {
+    try {
+      const raw = JSON.parse(readFileSync(join(workspaceRoot, '.realevo', file), 'utf-8')) as Record<string, unknown>;
+      const value = raw[key];
+      if (typeof value === 'string' && value.trim()) candidates.push(value.trim());
+    } catch {
+      // 文件不存在或格式错误
+    }
+  }
+  return candidates.find((candidate) => existsSync(join(candidate, 'Makefile'))) ?? candidates[candidates.length - 1];
 }
